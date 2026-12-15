@@ -1,8 +1,8 @@
 
-
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import sqlite3
 
 # ==================================================
 # PAGE CONFIGURATION
@@ -13,6 +13,89 @@ st.set_page_config(
     page_icon="🛍️",
     layout="wide"
 )
+
+# ==================================================
+# DATABASE CONFIGURATION
+# ==================================================
+
+DB_NAME = "promopilot.db"
+
+SAMPLE_PRODUCTS = [
+    # Hyderabad
+    ("Hyderabad", "Face Wash", "Beauty", 200, 300, 180, "High"),
+    ("Hyderabad", "Shampoo", "Beauty", 8, 250, 170, "High"),
+    ("Hyderabad", "Sunscreen", "Beauty", 120, 500, 300, "Low"),
+
+    # Vijayawada
+    ("Vijayawada", "Rice", "Grocery", 300, 800, 650, "High"),
+    ("Vijayawada", "Cooking Oil", "Grocery", 40, 180, 145, "Medium"),
+    ("Vijayawada", "Biscuits", "Food", 500, 30, 18, "High"),
+
+    # Guntur
+    ("Guntur", "Soap", "Personal Care", 250, 50, 30, "Medium"),
+    ("Guntur", "Body Lotion", "Beauty", 150, 400, 240, "Low"),
+    ("Guntur", "Rice", "Grocery", 100, 800, 650, "High"),
+
+    # Chennai
+    ("Chennai", "Shampoo", "Beauty", 180, 250, 170, "High"),
+    ("Chennai", "Face Wash", "Beauty", 90, 300, 180, "Medium"),
+    ("Chennai", "Cooking Oil", "Grocery", 15, 180, 145, "High")
+]
+
+
+def get_connection():
+    return sqlite3.connect(DB_NAME)
+
+
+def initialize_database():
+
+    with get_connection() as connection:
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS regional_products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                region TEXT NOT NULL,
+                product TEXT NOT NULL,
+                category TEXT NOT NULL,
+                stock INTEGER NOT NULL,
+                price REAL NOT NULL,
+                cost REAL NOT NULL,
+                demand TEXT NOT NULL,
+                UNIQUE(region, product)
+            )
+        """)
+
+        count = connection.execute(
+            "SELECT COUNT(*) FROM regional_products"
+        ).fetchone()[0]
+
+        if count == 0:
+            connection.executemany("""
+                INSERT INTO regional_products
+                (region, product, category, stock, price, cost, demand)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, SAMPLE_PRODUCTS)
+
+
+def load_products(region):
+
+    with get_connection() as connection:
+
+        products = pd.read_sql_query("""
+            SELECT
+                product AS Product,
+                category AS Category,
+                stock AS Stock,
+                price AS Price,
+                cost AS Cost,
+                demand AS Demand
+            FROM regional_products
+            WHERE region = ?
+            ORDER BY product
+        """, connection, params=(region,))
+
+    return products
+
 
 # ==================================================
 # CUSTOM DESIGN
@@ -46,6 +129,7 @@ h2, h3 {
 </style>
 """, unsafe_allow_html=True)
 
+
 # ==================================================
 # HEADER
 # ==================================================
@@ -63,105 +147,12 @@ st.write(
 
 st.divider()
 
-# ==================================================
-# SAMPLE PRODUCT DATA
-# ==================================================
-
-products = pd.DataFrame({
-    "Product": [
-        "Face Wash",
-        "Shampoo",
-        "Body Lotion",
-        "Rice",
-        "Biscuits",
-        "Cooking Oil",
-        "Soap",
-        "Sunscreen"
-    ],
-
-    "Category": [
-        "Beauty",
-        "Beauty",
-        "Beauty",
-        "Grocery",
-        "Food",
-        "Grocery",
-        "Personal Care",
-        "Beauty"
-    ],
-
-    "Stock": [200, 8, 150, 300, 500, 40, 250, 120],
-
-    "Price": [300, 250, 400, 800, 30, 180, 50, 500],
-
-    "Cost": [180, 170, 240, 650, 18, 145, 30, 300],
-
-    "Demand": [
-        "High",
-        "High",
-        "Low",
-        "High",
-        "High",
-        "Medium",
-        "Medium",
-        "Low"
-    ]
-})
 
 # ==================================================
-# CSV INVENTORY UPLOAD
+# DATABASE INITIALIZATION
 # ==================================================
 
-st.sidebar.divider()
-st.sidebar.header("📂 Upload Your Inventory")
-
-uploaded_file = st.sidebar.file_uploader(
-    "Upload inventory CSV",
-    type=["csv"]
-)
-
-if uploaded_file is not None:
-
-    uploaded_products = pd.read_csv(uploaded_file)
-
-    required_columns = [
-        "Product",
-        "Category",
-        "Stock",
-        "Price",
-        "Cost",
-        "Demand"
-    ]
-
-    if all(col in uploaded_products.columns for col in required_columns):
-
-        products = uploaded_products[required_columns].copy()
-
-        products["Stock"] = pd.to_numeric(
-            products["Stock"], errors="coerce"
-        )
-
-        products["Price"] = pd.to_numeric(
-            products["Price"], errors="coerce"
-        )
-
-        products["Cost"] = pd.to_numeric(
-            products["Cost"], errors="coerce"
-        )
-
-        if products.isnull().any().any():
-            st.sidebar.error(
-                "CSV contains missing or invalid values."
-            )
-            st.stop()
-
-        st.sidebar.success("Inventory uploaded successfully!")
-
-    else:
-        st.sidebar.error(
-            "CSV must contain: Product, Category, Stock, Price, Cost, Demand"
-        )
-        st.stop()
+initialize_database()
 
 
 # ==================================================
@@ -170,16 +161,16 @@ if uploaded_file is not None:
 
 st.sidebar.title("⚙️ Planner Settings")
 
-st.sidebar.write("Customize your promotion strategy.")
-
 segment = st.sidebar.selectbox(
     "Customer Segment",
-    ["Regular", "Premium", "Budget"]
+    ["Regular", "Premium", "Budget"],
+    key="customer_segment"
 )
 
 region = st.sidebar.selectbox(
     "Select Region",
-    ["Hyderabad", "Vijayawada", "Guntur", "Chennai"]
+    ["Hyderabad", "Vijayawada", "Guntur", "Chennai"],
+    key="selected_region"
 )
 
 preferences = {
@@ -195,6 +186,173 @@ st.sidebar.subheader("Customer Preferences")
 for category in preferences[segment]:
     st.sidebar.write("✓", category)
 
+
+# ==================================================
+# CSV INVENTORY UPLOAD
+# ==================================================
+
+st.sidebar.divider()
+st.sidebar.header("📂 Upload Your Inventory")
+
+uploaded_file = st.sidebar.file_uploader(
+    "Upload Product CSV",
+    type=["csv"],
+    key="inventory_upload"
+)
+
+# Load database products by default
+products = load_products(region)
+
+if uploaded_file is not None:
+
+    try:
+
+        if uploaded_file.size == 0:
+            st.sidebar.error("The uploaded CSV file is empty.")
+
+        else:
+
+            uploaded_products = pd.read_csv(uploaded_file)
+
+            required_columns = [
+                "Product",
+                "Category",
+                "Stock",
+                "Price",
+                "Cost",
+                "Demand"
+            ]
+
+            missing_columns = [
+                col for col in required_columns
+                if col not in uploaded_products.columns
+            ]
+
+            if missing_columns:
+
+                st.sidebar.error(
+                    "Missing CSV columns: " +
+                    ", ".join(missing_columns)
+                )
+
+            else:
+
+                uploaded_products = uploaded_products.copy()
+
+                # Optional region filtering
+                if "Region" in uploaded_products.columns:
+
+                    uploaded_products["Region"] = (
+                        uploaded_products["Region"]
+                        .astype(str)
+                        .str.strip()
+                    )
+
+                    uploaded_products = uploaded_products[
+                        uploaded_products["Region"].str.lower()
+                        == region.lower()
+                    ]
+
+                # Keep only required columns
+                uploaded_products = uploaded_products[
+                    required_columns
+                ].copy()
+
+                # Convert numeric columns
+                for col in ["Stock", "Price", "Cost"]:
+                    uploaded_products[col] = pd.to_numeric(
+                        uploaded_products[col],
+                        errors="coerce"
+                    )
+
+                # Clean text columns
+                for col in ["Product", "Category", "Demand"]:
+                    uploaded_products[col] = (
+                        uploaded_products[col]
+                        .astype("string")
+                        .str.strip()
+                    )
+
+                # Remove invalid records
+                uploaded_products = uploaded_products.dropna(
+                    subset=required_columns
+                )
+
+                uploaded_products = uploaded_products[
+                    (uploaded_products["Product"] != "") &
+                    (uploaded_products["Category"] != "") &
+                    (uploaded_products["Demand"] != "")
+                ]
+
+                # Validate values
+                valid_demand = ["High", "Medium", "Low"]
+
+                uploaded_products = uploaded_products[
+                    (uploaded_products["Stock"] >= 0) &
+                    (uploaded_products["Price"] > 0) &
+                    (uploaded_products["Cost"] >= 0) &
+                    (uploaded_products["Cost"] < uploaded_products["Price"]) &
+                    (uploaded_products["Demand"].str.title().isin(valid_demand))
+                ].copy()
+
+                uploaded_products["Demand"] = (
+                    uploaded_products["Demand"].str.title()
+                )
+
+                if uploaded_products.empty:
+
+                    if "Region" in pd.read_csv(
+                        uploaded_file
+                    ).columns:
+                        st.sidebar.warning(
+                            "No valid products found for the selected region."
+                        )
+                    else:
+                        st.sidebar.error(
+                            "No valid product records found in the CSV."
+                        )
+
+                else:
+
+                    products = uploaded_products.reset_index(drop=True)
+
+                    st.sidebar.success(
+                        f"CSV loaded: {len(products)} products"
+                    )
+
+    except pd.errors.EmptyDataError:
+
+        st.sidebar.error(
+            "CSV file is empty or has no column headings."
+        )
+
+    except Exception as e:
+
+        st.sidebar.error(
+            f"Unable to read CSV: {e}"
+        )
+
+# Display data source
+if uploaded_file is not None:
+    st.sidebar.info("Data source: Uploaded CSV")
+else:
+    st.sidebar.info(f"Data source: {region} database")
+
+
+# ==================================================
+# CHECK PRODUCT DATA
+# ==================================================
+
+if products.empty:
+
+    st.warning(
+        "No products available for this region. "
+        "Upload a valid CSV or choose another region."
+    )
+
+    st.stop()
+
+
 # ==================================================
 # PROMOTION RECOMMENDATION ENGINE
 # ==================================================
@@ -209,17 +367,14 @@ def recommend_promotion(row, segment):
     margin = ((price - cost) / price) * 100
 
     # Low inventory protection
-
     if stock < 20:
         return 0, "Low stock - avoid promotion", "High"
 
     # Profit protection
-
     if margin <= 10:
         return 0, "Low profit margin", "Medium"
 
     # Discount calculation
-
     if demand == "High" and stock >= 100:
         discount = 10
 
@@ -233,7 +388,6 @@ def recommend_promotion(row, segment):
         discount = 0
 
     # Maintain at least 10% profit margin
-
     max_discount = max(
         0,
         ((price - cost - price * 0.10) / price) * 100
@@ -242,7 +396,6 @@ def recommend_promotion(row, segment):
     discount = min(discount, max_discount)
 
     # Customer preference matching
-
     if row["Category"] in preferences[segment]:
         reason = "Matches customer preferences"
     else:
@@ -254,11 +407,9 @@ def recommend_promotion(row, segment):
     elif demand == "Low":
         reason += " | Improve slow-moving sales"
 
-    return (
-        round(discount, 2),
-        reason,
-        "Low" if stock >= 100 else "Medium"
-    )
+    risk = "Low" if stock >= 100 else "Medium"
+
+    return round(discount, 2), reason, risk
 
 
 # ==================================================
@@ -288,29 +439,20 @@ for _, row in products.iterrows():
     results.append({
 
         "Product": row["Product"],
-
         "Category": row["Category"],
-
         "Stock": row["Stock"],
-
         "Demand": row["Demand"],
-
         "Discount (%)": round(discount, 2),
-
         "Original Price": row["Price"],
-
         "New Price": round(selling_price, 2),
-
         "Profit / Unit": round(profit, 2),
-
         "Profit Margin (%)": round(profit_margin, 2),
-
         "Reason": reason,
-
         "Risk": risk
     })
 
 recommendations = pd.DataFrame(results)
+
 
 # ==================================================
 # DASHBOARD METRICS
@@ -342,6 +484,7 @@ col4.metric(
 
 st.divider()
 
+
 # ==================================================
 # CUSTOMER INSIGHTS
 # ==================================================
@@ -359,6 +502,7 @@ st.write(
     "The planner uses the selected customer segment "
     "to identify relevant product categories."
 )
+
 
 # ==================================================
 # INVENTORY OVERVIEW
@@ -381,10 +525,8 @@ fig.update_layout(
     yaxis_title="Available Stock"
 )
 
-st.plotly_chart(
-    fig,
-    width="stretch"
-)
+st.plotly_chart(fig, width="stretch")
+
 
 # ==================================================
 # SMART PROMOTION TABLE
@@ -397,6 +539,7 @@ st.dataframe(
     width="stretch",
     hide_index=True
 )
+
 
 # ==================================================
 # PROMOTION EXPLANATIONS
@@ -426,20 +569,24 @@ for _, row in recommendations.iterrows():
         )
 
         if row["Risk"] == "High":
+
             st.warning(
                 "Avoid promotion because inventory is low."
             )
 
         elif row["Discount (%)"] > 0:
+
             st.success(
                 "A promotion is suggested while maintaining "
                 "the minimum profit margin."
             )
 
         else:
+
             st.info(
                 "No discount is currently recommended."
             )
+
 
 # ==================================================
 # PROFIT ANALYSIS
@@ -461,10 +608,8 @@ fig2.update_layout(
     yaxis_title="Profit per Unit (₹)"
 )
 
-st.plotly_chart(
-    fig2,
-    width="stretch"
-)
+st.plotly_chart(fig2, width="stretch")
+
 
 # ==================================================
 # RISK ANALYSIS
@@ -491,10 +636,8 @@ fig3 = px.pie(
     hole=0.4
 )
 
-st.plotly_chart(
-    fig3,
-    width="stretch"
-)
+st.plotly_chart(fig3, width="stretch")
+
 
 # ==================================================
 # LOW STOCK ALERTS
@@ -522,6 +665,7 @@ else:
 
     st.success("No critical stock alerts.")
 
+
 # ==================================================
 # WHAT-IF PROMOTION SIMULATOR
 # ==================================================
@@ -535,15 +679,11 @@ st.write(
     "and instantly calculate their impact on profit."
 )
 
-# Select product
-
 selected_product = st.selectbox(
     "Select a Product",
     products["Product"].tolist(),
     key="simulator_product"
 )
-
-# Get selected product details
 
 product_row = products[
     products["Product"] == selected_product
@@ -553,8 +693,6 @@ original_price = float(product_row["Price"])
 product_cost = float(product_row["Cost"])
 available_stock = int(product_row["Stock"])
 
-# Discount slider
-
 discount = st.slider(
     "Adjust Discount (%)",
     min_value=0,
@@ -563,8 +701,6 @@ discount = st.slider(
     step=5,
     key="simulator_discount"
 )
-
-# Calculations
 
 new_price = original_price * (1 - discount / 100)
 
@@ -576,8 +712,6 @@ profit_margin = (
 )
 
 total_profit = profit * available_stock
-
-# Display calculations
 
 st.subheader("📊 Simulation Results")
 
@@ -609,8 +743,6 @@ st.metric(
     f"₹{total_profit:.2f}"
 )
 
-# Safety analysis
-
 st.subheader("⚠️ Discount Safety Analysis")
 
 if available_stock < 20:
@@ -640,8 +772,6 @@ else:
 
 st.write(f"Available Stock: {available_stock} units")
 
-# Compare original and discounted profit
-
 comparison = pd.DataFrame({
     "Scenario": ["Original Price", "Discounted Price"],
     "Profit Per Unit": [
@@ -659,10 +789,8 @@ fig_sim = px.bar(
     template="plotly_white"
 )
 
-st.plotly_chart(
-    fig_sim,
-    width="stretch"
-)
+st.plotly_chart(fig_sim, width="stretch")
+
 
 # ==================================================
 # DOWNLOAD REPORT
@@ -680,6 +808,7 @@ st.download_button(
     file_name="PromoPilot_AI_Report.csv",
     mime="text/csv"
 )
+
 
 # ==================================================
 # FOOTER
